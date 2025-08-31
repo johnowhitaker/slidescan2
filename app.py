@@ -54,6 +54,18 @@ class AppState:
     # Track cumulative XY relative to center to return at end
     curr_x_from_center: float = 0.0
     curr_y_from_center: float = 0.0
+    # Motion/feed + settle
+    feed_xy: int = 3000  # mm/min
+    feed_z: int = 300    # mm/min
+    settle_s: float = 1.0
+    # Live position relative to current reference (center or top-left)
+    pos_x: float = 0.0
+    pos_y: float = 0.0
+    pos_z: float = 0.0
+    # Absolute coordinates in a center-based frame (center = 0,0,0)
+    abs_x: float = 0.0
+    abs_y: float = 0.0
+    abs_z: float = 0.0
 
 
 STATE = AppState()
@@ -88,11 +100,11 @@ def send_gcode(commands: List[str]):
         return False
 
 
-def jog(dx=0.0, dy=0.0, dz=0.0, feed_xy=3000, feed_z=300):
+def jog(dx=0.0, dy=0.0, dz=0.0):
     cmds: List[str] = ["G91"]  # relative mode always
     # Move XY (if needed)
     if abs(dx) > 1e-9 or abs(dy) > 1e-9:
-        line = ["G0", f"F{int(feed_xy)}"]
+        line = ["G0", f"F{int(STATE.feed_xy)}"]
         if abs(dx) > 1e-9:
             line.append(f"X{dx:.4f}")
         if abs(dy) > 1e-9:
@@ -100,10 +112,20 @@ def jog(dx=0.0, dy=0.0, dz=0.0, feed_xy=3000, feed_z=300):
         cmds.append(" ".join(line))
     # Move Z (if needed)
     if abs(dz) > 1e-9:
-        cmds.append(f"G0 F{int(feed_z)} Z{dz:.4f}")
+        cmds.append(f"G0 F{int(STATE.feed_z)} Z{dz:.4f}")
     if len(cmds) == 1:
         return True
-    return send_gcode(cmds)
+    ok = send_gcode(cmds)
+    if ok:
+        # Update live coordinates relative to current reference
+        STATE.pos_x += dx
+        STATE.pos_y += dy
+        STATE.pos_z += dz
+        # Update absolute coordinates in center frame
+        STATE.abs_x += dx
+        STATE.abs_y += dy
+        STATE.abs_z += dz
+    return ok
 
 
 def capture_to(path: str) -> bool:
@@ -218,8 +240,8 @@ def scan_worker(grid: GridParams):
                     return
                 STATE.current_desired_z = desired_z
 
-            # Optional settle time
-            time.sleep(0.1)
+            # Optional settle time before capture
+            time.sleep(max(0.0, STATE.settle_s))
             if not capture_to(filename):
                 STATE.status = f"Capture failed at r{r} c{c}"
                 STATE.scanning = False
@@ -305,6 +327,26 @@ def update_params():
     j.y_inc = min(10.0, max(0.0, float(request.form.get("y_inc", j.y_inc) or j.y_inc)))
     j.z_inc = min(1.0, max(0.0, float(request.form.get("z_inc", j.z_inc) or j.z_inc)))
 
+    # Feedrates and settle time
+    fx = request.form.get("feed_xy")
+    fz = request.form.get("feed_z")
+    st = request.form.get("settle_s")
+    if fx is not None and fx != "":
+        try:
+            STATE.feed_xy = max(1, min(60000, int(float(fx))))
+        except Exception:
+            pass
+    if fz is not None and fz != "":
+        try:
+            STATE.feed_z = max(1, min(60000, int(float(fz))))
+        except Exception:
+            pass
+    if st is not None and st != "":
+        try:
+            STATE.settle_s = max(0.0, min(10.0, float(st)))
+        except Exception:
+            pass
+
     ref = request.form.get("reference_mode")
     if ref in ("center", "top_left"):
         STATE.reference_mode = ref
@@ -339,33 +381,49 @@ def set_ref():
     if kind in ("center", "top_left"):
         STATE.reference_mode = kind
         log(f"Reference set to: {kind} (assumes current position)")
+        # Reset live position to (0,0,0) at new reference
+        STATE.pos_x = 0.0
+        STATE.pos_y = 0.0
+        STATE.pos_z = 0.0
+        # Set absolute coordinates in the center-based frame
+        if kind == "center":
+            STATE.abs_x = 0.0
+            STATE.abs_y = 0.0
+            STATE.abs_z = 0.0
+        else:  # top_left
+            dx_tl, dy_tl = compute_top_left_offset(STATE.grid)
+            STATE.abs_x = dx_tl
+            STATE.abs_y = dy_tl
     return redirect(url_for("index"))
-
-
-def go_from_center(dx: float, dy: float):
-    jog(dx, dy, 0.0)
 
 
 @app.post("/goto")
 def go_to():
     target = request.form.get("target")
     g = STATE.grid
-    # NOTE: These moves assume you are currently at the reference you set.
-    # They are computed relative to the center reference for simplicity.
+    # Compute targets in a center-based frame
     dx_tl, dy_tl = compute_top_left_offset(g)
-    moves = {
+    dx_tr = dx_tl + (g.step_mm * (g.n_cols - 1) * (-1 if g.invert_x else 1))
+    dy_tr = dy_tl
+    dx_bl = dx_tl
+    dy_bl = dy_tl + (g.step_mm * (g.n_rows - 1) * (1 if g.invert_y else -1))
+    dx_br = dx_tr
+    dy_br = dy_bl
+
+    targets = {
         "center": (0.0, 0.0),
         "top_left": (dx_tl, dy_tl),
-        "top_right": (dx_tl + (g.step_mm * (g.n_cols - 1) * ( -1 if g.invert_x else 1)), dy_tl),
-        "bottom_left": (dx_tl, dy_tl + (g.step_mm * (g.n_rows - 1) * (1 if g.invert_y else -1))),
-        "bottom_right": (
-            dx_tl + (g.step_mm * (g.n_cols - 1) * ( -1 if g.invert_x else 1)),
-            dy_tl + (g.step_mm * (g.n_rows - 1) * (1 if g.invert_y else -1)),
-        ),
+        "top_right": (dx_tr, dy_tr),
+        "bottom_left": (dx_bl, dy_bl),
+        "bottom_right": (dx_br, dy_br),
     }
-    if target in moves:
-        dx, dy = moves[target]
-        go_from_center(dx, dy)
+    if target in targets:
+        tx, ty = targets[target]
+        # Delta from current absolute center-based coordinates
+        dx = tx - STATE.abs_x
+        dy = ty - STATE.abs_y
+        if abs(dx) > 1e-9 or abs(dy) > 1e-9:
+            jog(dx, dy, 0.0)
     return redirect(url_for("index"))
 
 
@@ -394,6 +452,14 @@ def status():
         "scanning": STATE.scanning,
         "status": STATE.status,
         "log": STATE.log[-50:],
+        "pos": {
+            "x": STATE.pos_x,
+            "y": STATE.pos_y,
+            "z": STATE.pos_z,
+        },
+        "feed_xy": STATE.feed_xy,
+        "feed_z": STATE.feed_z,
+        "settle_s": STATE.settle_s,
     })
 
 

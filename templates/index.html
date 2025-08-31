@@ -32,6 +32,18 @@
             <label><input type="checkbox" name="invert_y" {% if state.grid.invert_y %}checked{% endif %}/> Invert Y</label>
           </div>
 
+          <h3>Motion</h3>
+          <div class="row">
+            <label>XY feed (mm/min)</label>
+            <input type="number" step="1" min="1" max="60000" name="feed_xy" value="{{ state.feed_xy }}" />
+            <label>Z feed (mm/min)</label>
+            <input type="number" step="1" min="1" max="60000" name="feed_z" value="{{ state.feed_z }}" />
+          </div>
+          <div class="row">
+            <label>Settle time (s)</label>
+            <input type="number" step="0.1" min="0" max="10" name="settle_s" value="{{ state.settle_s }}" />
+          </div>
+
           <h3>Z Offsets (mm, relative to center)</h3>
           <div class="row">
             <label>Top-left</label>
@@ -119,6 +131,7 @@
     <section>
       <h2>Status</h2>
       <div id="status">{{ state.status }}</div>
+      <div id="coords">X: 0.000 Y: 0.000 Z: 0.000</div>
       <pre id="log">{{ '\n'.join(state.log[-20:]) }}</pre>
     </section>
 
@@ -136,6 +149,12 @@
           const r = await fetch('/status');
           const j = await r.json();
           document.getElementById('status').textContent = j.status + (j.scanning ? ' (scanning)': '');
+          if (j.pos) {
+            const x = (j.pos.x || 0).toFixed(3);
+            const y = (j.pos.y || 0).toFixed(3);
+            const z = (j.pos.z || 0).toFixed(3);
+            document.getElementById('coords').textContent = `X: ${x} Y: ${y} Z: ${z}`;
+          }
           document.getElementById('log').textContent = j.log.join('\n');
         } catch (e) {}
         setTimeout(poll, 1000);
@@ -144,4 +163,3 @@
     </script>
   </body>
   </html>
-
