@@ -1,0 +1,147 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>SlideScan Controls</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <h1>SlideScan 2 – Local Controller</h1>
+
+    <div class="grid">
+      <section>
+        <h2>Scan Params</h2>
+        <form method="post" action="/update_params">
+          <div class="row">
+            <label>Scan name</label>
+            <input name="scan_name" value="{{ state.grid.scan_name }}" />
+          </div>
+          <div class="row">
+            <label>Step (mm)</label>
+            <input type="number" step="0.001" min="0" name="step_mm" value="{{ state.grid.step_mm }}" />
+          </div>
+          <div class="row">
+            <label>Rows</label>
+            <input type="number" min="1" name="n_rows" value="{{ state.grid.n_rows }}" />
+            <label>Cols</label>
+            <input type="number" min="1" name="n_cols" value="{{ state.grid.n_cols }}" />
+          </div>
+          <div class="row">
+            <label><input type="checkbox" name="serpentine" {% if state.grid.serpentine %}checked{% endif %}/> Serpentine</label>
+            <label><input type="checkbox" name="invert_x" {% if state.grid.invert_x %}checked{% endif %}/> Invert X</label>
+            <label><input type="checkbox" name="invert_y" {% if state.grid.invert_y %}checked{% endif %}/> Invert Y</label>
+          </div>
+
+          <h3>Z Offsets (mm, relative to center)</h3>
+          <div class="row">
+            <label>Top-left</label>
+            <input type="number" step="0.001" name="z_tl" value="{{ state.grid.z_tl }}" />
+            <label>Top-right</label>
+            <input type="number" step="0.001" name="z_tr" value="{{ state.grid.z_tr }}" />
+          </div>
+          <div class="row">
+            <label>Bottom-left</label>
+            <input type="number" step="0.001" name="z_bl" value="{{ state.grid.z_bl }}" />
+            <label>Bottom-right</label>
+            <input type="number" step="0.001" name="z_br" value="{{ state.grid.z_br }}" />
+          </div>
+
+          <h3>Reference</h3>
+          <div class="row">
+            <label><input type="radio" name="reference_mode" value="center" {% if state.reference_mode == 'center' %}checked{% endif %}/> Center</label>
+            <label><input type="radio" name="reference_mode" value="top_left" {% if state.reference_mode == 'top_left' %}checked{% endif %}/> Top-left</label>
+          </div>
+
+          <div class="row">
+            <button type="submit">Save Params</button>
+          </div>
+        </form>
+
+        <form method="post" action="/start_scan">
+          <button type="submit" {% if state.scanning %}disabled{% endif %}>Start Scan</button>
+        </form>
+        <form method="post" action="/stop_scan">
+          <button type="submit" class="danger" {% if not state.scanning %}disabled{% endif %}>Stop Scan</button>
+        </form>
+        <p class="note">Images saved to ./scans/&lt;scan_name&gt;/r0000_c0000.jpeg …</p>
+      </section>
+
+      <section>
+        <h2>Jog</h2>
+        <form method="post" action="/update_params">
+          <div class="row">
+            <label>X inc (0–10 mm)</label>
+            <input type="number" step="0.001" min="0" max="10" name="x_inc" value="{{ state.jog.x_inc }}" />
+          </div>
+          <div class="row">
+            <label>Y inc (0–10 mm)</label>
+            <input type="number" step="0.001" min="0" max="10" name="y_inc" value="{{ state.jog.y_inc }}" />
+          </div>
+          <div class="row">
+            <label>Z inc (0–1 mm)</label>
+            <input type="number" step="0.001" min="0" max="1" name="z_inc" value="{{ state.jog.z_inc }}" />
+          </div>
+          <div class="row"><button type="submit">Save Increments</button></div>
+        </form>
+
+        <div class="jog">
+          <div class="row">
+            <button onclick="sendJog('y','+')">Y+</button>
+          </div>
+          <div class="row">
+            <button onclick="sendJog('x','-')">X-</button>
+            <button onclick="sendJog('z','+')">Z+</button>
+            <button onclick="sendJog('x','+')">X+</button>
+          </div>
+          <div class="row">
+            <button onclick="sendJog('y','-')">Y-</button>
+            <button onclick="sendJog('z','-')">Z-</button>
+          </div>
+        </div>
+
+        <h2>Reference / Corners</h2>
+        <form method="post" action="/set_ref">
+          <button name="kind" value="center">Set current as Center</button>
+          <button name="kind" value="top_left">Set current as Top-left</button>
+        </form>
+
+        <form method="post" action="/goto">
+          <button name="target" value="center">Go to Center*</button>
+          <button name="target" value="top_left">Go Top-left*</button>
+          <button name="target" value="top_right">Go Top-right*</button>
+          <button name="target" value="bottom_left">Go Bottom-left*</button>
+          <button name="target" value="bottom_right">Go Bottom-right*</button>
+        </form>
+        <p class="note">* Assumes you are at the selected reference; uses relative moves only (no homing).</p>
+      </section>
+    </div>
+
+    <section>
+      <h2>Status</h2>
+      <div id="status">{{ state.status }}</div>
+      <pre id="log">{{ '\n'.join(state.log[-20:]) }}</pre>
+    </section>
+
+    <script>
+      async function sendJog(axis, dir) {
+        const fd = new FormData();
+        fd.append('axis', axis);
+        fd.append('dir', dir);
+        try {
+          await fetch('/jog', { method: 'POST', body: fd });
+        } catch (e) {}
+      }
+      async function poll() {
+        try {
+          const r = await fetch('/status');
+          const j = await r.json();
+          document.getElementById('status').textContent = j.status + (j.scanning ? ' (scanning)': '');
+          document.getElementById('log').textContent = j.log.join('\n');
+        } catch (e) {}
+        setTimeout(poll, 1000);
+      }
+      poll();
+    </script>
+  </body>
+  </html>
+
