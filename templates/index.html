@@ -129,6 +129,14 @@
     </div>
 
     <section>
+      <h2>Live Stream</h2>
+      <div>
+        <img src="{{ stream_url }}" alt="Live stream" style="max-width: 100%; height: auto; border: 1px solid #ddd; border-radius: 6px;" />
+      </div>
+      <p class="note">Source: {{ stream_url }}</p>
+    </section>
+
+    <section>
       <h2>Status</h2>
       <div id="status">{{ state.status }}</div>
       <div id="coords">X: 0.000 Y: 0.000 Z: 0.000</div>

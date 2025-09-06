@@ -11,6 +11,8 @@ from flask import Flask, render_template, request, redirect, url_for, jsonify
 OCTO_HOST = os.environ.get("OCTO_HOST", "http://rpi.local:5000")
 OCTO_API_KEY = os.environ.get("OCTO_API_KEY", "kMOTNLbeGJt3fF9b8_x1heTYe9BFL52Ri1RJnkfRwbY")
 CAPTURE_URL = os.environ.get("CAPTURE_URL", "http://rpi.local:8000/api/0/capture")
+# MJPEG stream URL for live preview (used in template)
+STREAM_URL = os.environ.get("STREAM_URL", "http://rpi.local:8000/stream/0.mjpg")
 
 
 app = Flask(__name__)
@@ -304,7 +306,7 @@ def scan_worker(grid: GridParams):
 
 @app.route("/")
 def index():
-    return render_template("index.html", state=STATE)
+    return render_template("index.html", state=STATE, stream_url=STREAM_URL)
 
 
 @app.post("/update_params")
